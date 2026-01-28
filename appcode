@@ -1,0 +1,1013 @@
+import React, { useState, useMemo, useEffect } from 'react';
+import { 
+  LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, 
+  Legend, ResponsiveContainer, AreaChart, Area, ComposedChart, ScatterChart, Scatter, ReferenceLine
+} from 'recharts';
+import { 
+  Activity, Upload, FileSpreadsheet, Zap, 
+  Trophy, TrendingUp, Dumbbell, Timer, AlertCircle,
+  ChevronRight, BarChart2, Calendar, Brain, HeartPulse, ShieldAlert,
+  Info, UserCog, Shield, Target, Swords, Flame
+} from 'lucide-react';
+
+/**
+ * BoxStats Pro - Boxing Training & Brain Health Manager
+ * Handles complex biomechanical data (Linear/Angular Acceleration & Velocity).
+ * Focuses on Performance, Safety (Concussion/CTE monitoring), and Coaching.
+ * Supports: Defensive (Head/Mouthguard) and Attacking (Glove/Wrist) modes.
+ */
+
+// --- Mock Data Generator for Demo Mode ---
+const generateMockData = (mode = 'defense') => {
+  const data = [];
+  
+  // Attack data typically has higher frequency peaks and higher acceleration values (glove impact vs head movement)
+  const isAttack = mode === 'attack';
+  
+  for (let i = 0; i < 100; i++) {
+    // Simulate a 100-sample window
+    // Attack mode: frequent punches. Defense mode: occasional hits received.
+    const eventProbability = isAttack ? 0.85 : 0.95; 
+    const isEvent = Math.random() > eventProbability; 
+    
+    // Baselines
+    let linAccel = 5 + Math.random() * 10; 
+    let angAccel = 100 + Math.random() * 200; 
+    let linVel = 1 + Math.random(); 
+    let angVel = 5 + Math.random() * 5; 
+
+    // Event spikes
+    if (isEvent) {
+      if (isAttack) {
+        // Punches: Very high accel, high velocity
+        linAccel = 300 + Math.random() * 800; // Fast punch accel
+        angAccel = 2000 + Math.random() * 5000; // Snap
+        linVel = 8 + Math.random() * 7; // m/s (Hand speed)
+        angVel = 20 + Math.random() * 30;
+      } else {
+        // Head Impacts: High accel, lower velocity than hand
+        linAccel = 150 + Math.random() * 500; 
+        angAccel = 1500 + Math.random() * 4000;
+        linVel += 5 + Math.random() * 5; // Head movement
+        angVel += 15 + Math.random() * 20;
+      }
+    }
+
+    // Add fatigue simulation for attack mode (values drop in second half)
+    if (isAttack && i > 50) {
+      linVel *= 0.8;
+      linAccel *= 0.85;
+    }
+
+    data.push({
+      time: (i * 0.05).toFixed(3),
+      linearAccel: parseFloat(linAccel.toFixed(2)),
+      angularAccel: parseFloat(angAccel.toFixed(2)),
+      linearVel: parseFloat(linVel.toFixed(2)),
+      angularVel: parseFloat(angVel.toFixed(2)),
+    });
+  }
+  return data;
+};
+
+// --- Components ---
+
+const Card = ({ children, className = "" }) => (
+  <div className={`bg-slate-800 border border-slate-700 rounded-xl overflow-hidden shadow-lg ${className}`}>
+    {children}
+  </div>
+);
+
+const StatCard = ({ title, value, unit, icon: Icon, color = "text-blue-400", subtext = null }) => (
+  <Card className="p-6 flex items-center space-x-4">
+    <div className={`p-3 rounded-lg bg-slate-900/50 ${color}`}>
+      <Icon size={24} />
+    </div>
+    <div>
+      <p className="text-slate-400 text-sm font-medium">{title}</p>
+      <div className="flex items-baseline space-x-1">
+        <h3 className="text-2xl font-bold text-white">{value}</h3>
+        <span className="text-slate-500 text-sm">{unit}</span>
+      </div>
+      {subtext && <p className="text-xs text-slate-500 mt-1">{subtext}</p>}
+    </div>
+  </Card>
+);
+
+const RiskGauge = ({ level, label, description }) => {
+  const colors = {
+    Low: "bg-emerald-500",
+    Medium: "bg-yellow-500",
+    High: "bg-red-500",
+    Critical: "bg-purple-600"
+  };
+
+  return (
+    <div className="flex flex-col items-center justify-center p-4 bg-slate-700/30 rounded-lg border border-slate-700">
+      <div className={`text-xs font-bold uppercase tracking-wider mb-2 ${
+        level === 'High' || level === 'Critical' ? 'text-red-400' : 'text-slate-400'
+      }`}>{label}</div>
+      <div className={`text-2xl font-black mb-1 ${
+         level === 'High' || level === 'Critical' ? 'text-white' : 'text-slate-200'
+      }`}>{level}</div>
+      <div className={`w-full h-2 bg-slate-800 rounded-full mt-2 overflow-hidden`}>
+        <div className={`h-full ${colors[level] || colors.Low} w-full opacity-80`}></div>
+      </div>
+      <p className="text-xs text-slate-400 text-center mt-3">{description}</p>
+    </div>
+  );
+};
+
+const CoachTip = ({ title, problem, solution, icon: Icon, intensity = "Medium" }) => (
+  <div className="flex items-start space-x-4 p-4 bg-slate-700/20 rounded-lg border border-slate-700 hover:bg-slate-700/40 transition-colors">
+    <div className={`p-2 rounded-lg ${intensity === 'High' ? 'bg-red-500/10 text-red-400' : 'bg-blue-500/10 text-blue-400'}`}>
+      <Icon size={20} />
+    </div>
+    <div>
+      <h4 className="font-bold text-slate-200 mb-1">{title}</h4>
+      <p className="text-sm text-red-300 mb-2 flex items-center">
+        <AlertCircle size={12} className="mr-1" /> Problem: {problem}
+      </p>
+      <p className="text-sm text-emerald-300 flex items-center">
+        <Swords size={12} className="mr-1" /> Fix: {solution}
+      </p>
+    </div>
+  </div>
+);
+
+const InfoTooltip = ({ text }) => (
+  <div className="group relative inline-block ml-2">
+    <Info size={14} className="text-slate-500 hover:text-blue-400 cursor-help" />
+    <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-64 p-2 bg-slate-900 text-xs text-slate-300 rounded border border-slate-700 hidden group-hover:block z-50 shadow-xl">
+      {text}
+    </div>
+  </div>
+);
+
+const ModeToggle = ({ mode, setMode }) => (
+  <div className="flex bg-slate-900 p-1 rounded-lg border border-slate-800">
+    <button
+      onClick={() => setMode('defense')}
+      className={`flex items-center px-4 py-2 rounded-md text-sm font-medium transition-all ${
+        mode === 'defense' 
+          ? 'bg-slate-700 text-white shadow-sm' 
+          : 'text-slate-400 hover:text-slate-200'
+      }`}
+    >
+      <Shield size={16} className="mr-2" />
+      Defense
+    </button>
+    <button
+      onClick={() => setMode('attack')}
+      className={`flex items-center px-4 py-2 rounded-md text-sm font-medium transition-all ${
+        mode === 'attack' 
+          ? 'bg-blue-600 text-white shadow-sm' 
+          : 'text-slate-400 hover:text-slate-200'
+      }`}
+    >
+      <Swords size={16} className="mr-2" />
+      Attack
+    </button>
+  </div>
+);
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState('dashboard');
+  const [sessionMode, setSessionMode] = useState('defense'); // 'defense' | 'attack'
+  const [rawData, setRawData] = useState(null);
+  const [fileName, setFileName] = useState('');
+  const [isDragging, setIsDragging] = useState(false);
+  
+  // Analysis State
+  const [analysis, setAnalysis] = useState({
+    hits: 0,
+    maxLinearAccel: 0, 
+    maxAngularAccel: 0, 
+    maxLinearVel: 0,
+    maxAngularVel: 0,
+    avgImpactDuration: 0,
+    accumulatedLoad: 0,
+    cteRiskIndex: 'Low',
+    concussionRisk: 'Low',
+    avgGForce: 0,
+    defenseGrade: 'N/A',
+    // Attack Stats
+    staminaIndex: 0,
+    avgPunchVel: 0,
+    punchCount: 0,
+    aggressiveness: 0
+  });
+
+  // --- Logic ---
+
+  const processData = (data, mode) => {
+    if (!data || data.length === 0) return;
+
+    const HIT_THRESHOLD_LIN = 150; 
+    const CONCUSSION_THRESHOLD_LIN = 900; 
+    const CONCUSSION_THRESHOLD_ANG = 4500; 
+
+    let hits = 0; // Or Punches
+    let maxLA = 0;
+    let maxAA = 0;
+    let maxLV = 0;
+    let maxAV = 0;
+    let totalDuration = 0;
+    let accumulatedLoad = 0;
+    let totalGForce = 0;
+    let totalVel = 0;
+    
+    let inImpact = false;
+    let currentImpactStart = 0;
+
+    // Stamina calculation (Split into halves)
+    const midPoint = Math.floor(data.length / 2);
+    let firstHalfVelSum = 0;
+    let firstHalfCount = 0;
+    let secondHalfVelSum = 0;
+    let secondHalfCount = 0;
+
+    data.forEach((row, i) => {
+      // Track Max Values
+      if (row.linearAccel > maxLA) maxLA = row.linearAccel;
+      if (row.angularAccel > maxAA) maxAA = row.angularAccel;
+      if (row.linearVel > maxLV) maxLV = row.linearVel;
+      if (row.angularVel > maxAV) maxAV = row.angularVel;
+
+      // Event Detection Logic
+      if (row.linearAccel > HIT_THRESHOLD_LIN) {
+        if (!inImpact) {
+          inImpact = true;
+          currentImpactStart = row.time;
+          hits++;
+        }
+        accumulatedLoad += (row.linearAccel / 9.8); 
+        totalGForce += (row.linearAccel / 9.8);
+        totalVel += row.linearVel;
+      } else {
+        if (inImpact) {
+          inImpact = false;
+          const duration = row.time - currentImpactStart; 
+          totalDuration += duration;
+        }
+      }
+
+      // Stamina tracking
+      if (row.linearVel > 1) { // Only track when moving
+        if (i < midPoint) {
+            firstHalfVelSum += row.linearVel;
+            firstHalfCount++;
+        } else {
+            secondHalfVelSum += row.linearVel;
+            secondHalfCount++;
+        }
+      }
+    });
+
+    const avgDuration = hits > 0 ? (totalDuration / hits) : 0;
+    const avgG = hits > 0 ? (totalGForce / hits) : 0;
+    const avgPunchVel = hits > 0 ? (totalVel / hits) : 0;
+
+    // Stamina Index (100 = perfect maintenance, <100 = fading)
+    const avgVel1 = firstHalfCount > 0 ? firstHalfVelSum / firstHalfCount : 0;
+    const avgVel2 = secondHalfCount > 0 ? secondHalfVelSum / secondHalfCount : 0;
+    const staminaRaw = avgVel1 > 0 ? (avgVel2 / avgVel1) * 100 : 0;
+    const staminaIndex = Math.min(100, Math.max(0, staminaRaw)).toFixed(0);
+
+    // Aggressiveness (Punches per time unit - simplified)
+    // Assume full session is data.length * sampling rate (approx)
+    // Normalize to 0-100 scale arbitrarily for demo
+    const aggressiveness = Math.min(100, (hits / (data.length / 50)) * 100).toFixed(0);
+
+    // Risk Assessment (Defense Mode)
+    let concussionRisk = "Low";
+    if (maxLA > CONCUSSION_THRESHOLD_LIN || maxAA > CONCUSSION_THRESHOLD_ANG) {
+      concussionRisk = "High";
+    } else if (maxLA > 600 || maxAA > 3000) {
+      concussionRisk = "Medium";
+    }
+
+    let cteRisk = "Low";
+    if (hits > 50 && accumulatedLoad > 1000) cteRisk = "High";
+    else if (hits > 20) cteRisk = "Medium";
+
+    // Defensive Grade
+    let grade = 'A';
+    const score = 100 - (hits * 2) - (avgG / 2);
+    if (score < 60) grade = 'D';
+    else if (score < 75) grade = 'C';
+    else if (score < 85) grade = 'B';
+
+    setAnalysis({
+      hits,
+      maxLinearAccel: maxLA.toFixed(1),
+      maxAngularAccel: maxAA.toFixed(1),
+      maxLinearVel: maxLV.toFixed(1),
+      maxAngularVel: maxAV.toFixed(1),
+      avgImpactDuration: avgDuration.toFixed(4),
+      accumulatedLoad: accumulatedLoad.toFixed(0),
+      cteRiskIndex: cteRisk,
+      concussionRisk,
+      avgGForce: avgG.toFixed(1),
+      defenseGrade: grade,
+      staminaIndex,
+      avgPunchVel: avgPunchVel.toFixed(2),
+      punchCount: hits, // Reusing logic but semantic meaning changes
+      aggressiveness
+    });
+
+    setRawData(data);
+  };
+
+  // Re-process if mode changes
+  useEffect(() => {
+    if (rawData) {
+        processData(rawData, sessionMode);
+    }
+  }, [sessionMode]);
+
+  const handleFileUpload = (event) => {
+    const file = event.target.files[0];
+    if (file) {
+      parseFile(file);
+    }
+  };
+
+  const parseFile = (file) => {
+    setFileName(file.name);
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      const text = e.target.result;
+      const lines = text.split('\n');
+      
+      let headerIndex = -1;
+      let headers = [];
+
+      for(let i=0; i<lines.length; i++) {
+        if (lines[i].includes("T.ms")) {
+          headerIndex = i;
+          headers = lines[i].replace(/"/g, '').split(',').map(h => h.trim());
+          break;
+        }
+      }
+
+      if (headerIndex === -1) {
+        alert("Could not find standard headers (T.ms, PLA.R..., etc)");
+        return;
+      }
+
+      const idxT = headers.indexOf("T.ms");
+      const idxPLA_R = headers.indexOf("PLA.R.msec^2");
+      const idxPAA_R = headers.indexOf("PAA.R.radsec^2");
+      const idxPLV_R = headers.indexOf("PLV.R.msec");
+      const idxPAV_R = headers.indexOf("PAV.R.radsec");
+
+      const parsedData = [];
+      
+      for(let i = headerIndex + 1; i < lines.length; i++) {
+        const row = lines[i].split(',');
+        if (row.length < headers.length) continue;
+
+        const time = parseFloat(row[idxT]);
+        const linAccel = parseFloat(row[idxPLA_R]);
+        const angAccel = parseFloat(row[idxPAA_R]);
+        const linVel = parseFloat(row[idxPLV_R]);
+        const angVel = parseFloat(row[idxPAV_R]);
+
+        if (!isNaN(time)) {
+          parsedData.push({
+            time: time,
+            linearAccel: linAccel || 0,
+            angularAccel: angAccel || 0,
+            linearVel: linVel || 0,
+            angularVel: angVel || 0
+          });
+        }
+      }
+      
+      // Process with current mode
+      processData(parsedData, sessionMode);
+      setActiveTab('dashboard');
+    };
+    reader.readAsText(file);
+  };
+
+  const loadDemoData = () => {
+    setFileName(`Demo_${sessionMode}_Session.csv`);
+    const data = generateMockData(sessionMode);
+    processData(data, sessionMode);
+    setActiveTab('dashboard');
+  };
+
+  const onDragOver = (e) => { e.preventDefault(); setIsDragging(true); };
+  const onDragLeave = () => setIsDragging(false);
+  const onDrop = (e) => {
+    e.preventDefault();
+    setIsDragging(false);
+    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+      parseFile(e.dataTransfer.files[0]);
+    }
+  };
+
+  // --- Render Functions ---
+
+  const renderDashboard = () => (
+    <div className="space-y-6 animate-fade-in">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+        {sessionMode === 'defense' ? (
+          // DEFENSE CARDS
+          <>
+            <StatCard 
+              title="Impacts Absorbed" 
+              value={analysis.hits} 
+              unit="hits" 
+              icon={Shield} 
+              color="text-emerald-400"
+              subtext="Significant head impacts"
+            />
+            <StatCard 
+              title="Peak Impact Force" 
+              value={analysis.maxLinearAccel} 
+              unit="m/s²" 
+              icon={AlertCircle} 
+              color="text-red-400"
+              subtext={`~ ${(analysis.maxLinearAccel/9.8).toFixed(1)} g-force`}
+            />
+            <StatCard 
+              title="Rotational Stress" 
+              value={analysis.maxAngularAccel} 
+              unit="rad/s²" 
+              icon={Activity} 
+              color="text-yellow-400"
+              subtext="Whiplash Indicator"
+            />
+            <StatCard 
+              title="Neck Load" 
+              value={analysis.accumulatedLoad} 
+              unit="units" 
+              icon={TrendingUp} 
+              color="text-purple-400"
+              subtext="Cumulative Fatigue"
+            />
+          </>
+        ) : (
+          // ATTACK CARDS
+          <>
+            <StatCard 
+              title="Punches Thrown" 
+              value={analysis.punchCount} 
+              unit="punches" 
+              icon={Swords} 
+              color="text-blue-400"
+              subtext="Above intensity threshold"
+            />
+            <StatCard 
+              title="Hand Speed (Avg)" 
+              value={analysis.avgPunchVel} 
+              unit="m/s" 
+              icon={Zap} 
+              color="text-yellow-400"
+              subtext={`Peak: ${analysis.maxLinearVel} m/s`}
+            />
+            <StatCard 
+              title="Stamina Index" 
+              value={analysis.staminaIndex} 
+              unit="/100" 
+              icon={Timer} 
+              color="text-emerald-400"
+              subtext="Velocity retention"
+            />
+            <StatCard 
+              title="Aggressiveness" 
+              value={analysis.aggressiveness} 
+              unit="%" 
+              icon={Flame} 
+              color="text-orange-500"
+              subtext="Work rate intensity"
+            />
+          </>
+        )}
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <Card className="p-6">
+          <h3 className="text-lg font-bold text-white mb-4 flex items-center">
+            <Activity className="mr-2 text-blue-400" size={20} />
+            {sessionMode === 'defense' ? "Impact Linear Kinematics" : "Punch Velocity & Power"}
+          </h3>
+          <div className="h-[300px] w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <ComposedChart data={rawData}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#334155" opacity={0.3} />
+                <XAxis dataKey="time" stroke="#94a3b8" tick={{fontSize: 10}} label={{ value: 'Time', position: 'insideBottom', offset: -5 }} />
+                <YAxis yAxisId="left" stroke="#3b82f6" tick={{fontSize: 10}} label={{ value: 'Accel (m/s²)', angle: -90, position: 'insideLeft' }}/>
+                <YAxis yAxisId="right" orientation="right" stroke="#60a5fa" tick={{fontSize: 10}} label={{ value: 'Vel (m/s)', angle: 90, position: 'insideRight' }}/>
+                <RechartsTooltip contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', color: '#f8fafc' }} />
+                <Area yAxisId="left" type="monotone" dataKey="linearAccel" stroke="#3b82f6" fillOpacity={0.2} fill="#3b82f6" name="Accel/Force" />
+                <Line yAxisId="right" type="monotone" dataKey="linearVel" stroke="#60a5fa" dot={false} strokeWidth={2} name="Velocity" />
+              </ComposedChart>
+            </ResponsiveContainer>
+          </div>
+        </Card>
+
+        <Card className="p-6">
+          <h3 className="text-lg font-bold text-white mb-4 flex items-center">
+             <Activity className="mr-2 text-red-400" size={20} />
+             {sessionMode === 'defense' ? "Rotational Kinematics (Whiplash)" : "Snap Mechanics (Rotation)"}
+          </h3>
+          <div className="h-[300px] w-full">
+             <ResponsiveContainer width="100%" height="100%">
+              <ComposedChart data={rawData}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#334155" opacity={0.3} />
+                <XAxis dataKey="time" stroke="#94a3b8" tick={{fontSize: 10}} />
+                <YAxis yAxisId="left" stroke="#ef4444" tick={{fontSize: 10}} label={{ value: 'Ang Accel (rad/s²)', angle: -90, position: 'insideLeft' }}/>
+                <YAxis yAxisId="right" orientation="right" stroke="#f87171" tick={{fontSize: 10}} label={{ value: 'Ang Vel (rad/s)', angle: 90, position: 'insideRight' }}/>
+                <RechartsTooltip contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', color: '#f8fafc' }} />
+                <Area yAxisId="left" type="monotone" dataKey="angularAccel" stroke="#ef4444" fillOpacity={0.2} fill="#ef4444" name="Ang Accel" />
+                <Line yAxisId="right" type="monotone" dataKey="angularVel" stroke="#f87171" dot={false} strokeWidth={2} name="Ang Vel" />
+              </ComposedChart>
+            </ResponsiveContainer>
+          </div>
+        </Card>
+      </div>
+    </div>
+  );
+
+  const renderHealth = () => (
+    <div className="space-y-6 animate-fade-in">
+      <div className="bg-gradient-to-r from-red-900/40 to-slate-900 border border-red-900/50 p-6 rounded-xl flex items-start space-x-4">
+        <ShieldAlert className="text-red-500 shrink-0" size={32} />
+        <div>
+          <h2 className="text-xl font-bold text-white mb-2">Brain Health Monitor</h2>
+          <p className="text-slate-300 text-sm max-w-2xl">
+            This module correlates impact kinematics with probability models for concussive injury and long-term accumulation (CTE). 
+            <strong className="text-red-300 ml-1">Disclaimer: This is for informational purposes only and does not replace medical diagnosis.</strong>
+          </p>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+        <RiskGauge 
+          level={analysis.concussionRisk} 
+          label="Single-Event Concussion Risk" 
+          description="Based on Peak Linear (>90g) & Angular (>4.5k rad/s²) Acceleration." 
+        />
+        <RiskGauge 
+          level={analysis.cteRiskIndex} 
+          label="CTE Accumulation Risk" 
+          description="Based on frequency of sub-concussive hits and cumulative load." 
+        />
+        <RiskGauge 
+          level={analysis.accumulatedLoad > 2000 ? "High" : "Low"} 
+          label="Session Fatigue Load" 
+          description="Total biomechanical load on the neck and head structure." 
+        />
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <Card className="p-6">
+          <h3 className="text-lg font-bold text-white mb-4 flex items-center">
+            <Brain className="mr-2 text-purple-400" size={20} />
+            Impact Details
+          </h3>
+          <ul className="space-y-4">
+            <li className="flex justify-between items-center border-b border-slate-700 pb-2">
+              <span className="text-slate-400">Total Significant Hits</span>
+              <span className="text-white font-mono">{analysis.hits}</span>
+            </li>
+            <li className="flex justify-between items-center border-b border-slate-700 pb-2">
+              <span className="text-slate-400 flex items-center">
+                Avg Impact Duration
+                <InfoTooltip text="Longer duration impacts at lower Gs can still transfer significant energy to the brain." />
+              </span>
+              <span className="text-white font-mono">{analysis.avgImpactDuration} ms</span>
+            </li>
+            <li className="flex justify-between items-center border-b border-slate-700 pb-2">
+              <span className="text-slate-400">Peak G-Force</span>
+              <span className="text-white font-mono">{(analysis.maxLinearAccel / 9.8).toFixed(1)} g</span>
+            </li>
+            <li className="flex justify-between items-center pt-2">
+              <span className="text-slate-400">Rotational Stress</span>
+              <span className="text-white font-mono">{analysis.maxAngularAccel} rad/s²</span>
+            </li>
+          </ul>
+        </Card>
+
+        <Card className="p-6 border-emerald-900/50 bg-slate-800/80">
+          <h3 className="text-lg font-bold text-white mb-4 flex items-center">
+            <HeartPulse className="mr-2 text-emerald-400" size={20} />
+            Recovery Recommendations
+          </h3>
+          
+          {analysis.concussionRisk === 'High' ? (
+            <div className="bg-red-500/10 border border-red-500/50 rounded-lg p-4 mb-4">
+              <h4 className="text-red-400 font-bold flex items-center mb-2">
+                <ShieldAlert size={16} className="mr-2"/> Immediate Rest Required
+              </h4>
+              <p className="text-sm text-red-200">
+                Data detected forces consistent with concussive events. Stop training immediately. Consult a medical professional. Do not return to sparring until cleared.
+              </p>
+            </div>
+          ) : (
+             <div className="space-y-4">
+               <div className="flex items-start">
+                 <div className="bg-slate-700 p-2 rounded mr-3 text-slate-300">1</div>
+                 <div>
+                   <h4 className="text-white font-medium">Rest Period</h4>
+                   <p className="text-sm text-slate-400">
+                     {analysis.cteRiskIndex === 'High' ? "Take 48-72 hours of no-contact rest." : "Standard 24h recovery recommended."}
+                   </p>
+                 </div>
+               </div>
+               <div className="flex items-start">
+                 <div className="bg-slate-700 p-2 rounded mr-3 text-slate-300">2</div>
+                 <div>
+                   <h4 className="text-white font-medium">Neck Strengthening</h4>
+                   <p className="text-sm text-slate-400">
+                     Perform isometric neck holds to improve head stability for future sessions.
+                   </p>
+                 </div>
+               </div>
+             </div>
+          )}
+        </Card>
+      </div>
+    </div>
+  );
+
+  const renderCoach = () => (
+    <div className="space-y-6 animate-fade-in">
+      {/* Coach Header */}
+      <div className="bg-slate-800 p-6 rounded-xl flex flex-col md:flex-row items-center space-y-4 md:space-y-0 md:space-x-6 border border-slate-700">
+        <div className="p-4 bg-blue-600 rounded-full shadow-lg shadow-blue-900/50">
+          <UserCog size={40} className="text-white" />
+        </div>
+        <div className="flex-1 text-center md:text-left">
+          <h2 className="text-2xl font-bold text-white mb-1">Virtual Corner</h2>
+          <p className="text-slate-400">
+            {sessionMode === 'defense' 
+              ? "Based on your telemetry, here is my assessment of your defense and durability." 
+              : "Analyzing your offensive output, power mechanics, and stamina management."}
+          </p>
+        </div>
+        <div className="flex items-center space-x-4 bg-slate-900/50 p-4 rounded-lg">
+          <div className="text-center">
+            <p className="text-xs text-slate-500 uppercase font-bold">
+              {sessionMode === 'defense' ? "Defensive Grade" : "Attack Grade"}
+            </p>
+            <p className={`text-3xl font-black ${
+              analysis.defenseGrade === 'A' ? 'text-emerald-400' : 
+              analysis.defenseGrade === 'B' ? 'text-blue-400' :
+              analysis.defenseGrade === 'C' ? 'text-yellow-400' : 'text-red-400'
+            }`}>{analysis.defenseGrade}</p>
+          </div>
+          <div className="w-px h-10 bg-slate-700"></div>
+          <div className="text-center">
+            <p className="text-xs text-slate-500 uppercase font-bold">
+              {sessionMode === 'defense' ? "Impacts Absorbed" : "Punches Landed"}
+            </p>
+            <p className="text-2xl font-bold text-white">{analysis.hits}</p>
+          </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        {/* Context Aware Coaching Cards */}
+        
+        {sessionMode === 'defense' ? (
+          // DEFENSE TIPS
+          <>
+            <Card className="p-6">
+              <h3 className="text-xl font-bold text-white mb-6 flex items-center">
+                <Shield className="mr-2 text-emerald-400" size={20} />
+                Defensive Audit
+              </h3>
+              <div className="space-y-4">
+                {analysis.hits > 15 ? (
+                  <CoachTip 
+                    title="Porous Guard"
+                    problem={`You absorbed ${analysis.hits} significant impacts this session.`}
+                    solution="Drill 'High Guard' isolation. Have a partner throw light combos while you focus solely on blocking."
+                    icon={ShieldAlert}
+                    intensity="High"
+                  />
+                ) : (
+                  <div className="p-4 bg-emerald-500/10 border border-emerald-500/30 rounded-lg flex items-center">
+                    <Shield size={24} className="text-emerald-400 mr-4" />
+                    <div>
+                      <h4 className="font-bold text-emerald-300">Solid Defense</h4>
+                      <p className="text-sm text-emerald-200/70">Low hit count detected. Keep maintaining range.</p>
+                    </div>
+                  </div>
+                )}
+                 {parseFloat(analysis.maxAngularAccel) > 3000 ? (
+                  <CoachTip 
+                    title="Whiplash Vulnerability"
+                    problem="High rotational forces detected. You are likely getting caught with hooks or overhands flush."
+                    solution="Work on 'Rolling with the Punch'. Turn your head slightly with the impact to dissipate force."
+                    icon={Activity}
+                    intensity="High"
+                  />
+                ) : (
+                  <CoachTip 
+                    title="Good Impact Management"
+                    problem="None. Rotational forces are within manageable limits."
+                    solution="Continue working on neck stability to maintain this resilience."
+                    icon={Activity}
+                    intensity="Low"
+                  />
+                )}
+              </div>
+            </Card>
+
+            <Card className="p-6">
+              <h3 className="text-xl font-bold text-white mb-6 flex items-center">
+                <Target className="mr-2 text-blue-400" size={20} />
+                Durability
+              </h3>
+              <div className="space-y-4">
+                 {analysis.avgGForce > 30 ? (
+                   <CoachTip 
+                    title="Chin Durability Warning"
+                    problem={`Avg impact force is ${analysis.avgGForce}g. You are taking heavy shots too often.`}
+                    solution="Improve head movement (slips/ducks) rather than relying on blocking heavy shots."
+                    icon={Brain}
+                    intensity="High"
+                  />
+                 ) : (
+                   <div className="p-4 bg-blue-500/10 border border-blue-500/30 rounded-lg flex items-center">
+                    <Zap size={24} className="text-blue-400 mr-4" />
+                    <div>
+                      <h4 className="font-bold text-blue-300">Effective Damage Mitigation</h4>
+                      <p className="text-sm text-blue-200/70">You are successfully deflecting or glancing most shots.</p>
+                    </div>
+                  </div>
+                 )}
+              </div>
+            </Card>
+          </>
+        ) : (
+          // ATTACK TIPS
+          <>
+            <Card className="p-6">
+               <h3 className="text-xl font-bold text-white mb-6 flex items-center">
+                <Swords className="mr-2 text-blue-400" size={20} />
+                Offensive Output
+              </h3>
+              <div className="space-y-4">
+                {analysis.staminaIndex < 70 ? (
+                  <CoachTip 
+                    title="Fading Late"
+                    problem={`Your velocity dropped by ${100-analysis.staminaIndex}% in the second half.`}
+                    solution="Incorporate interval sprints or bag burn-outs (30sec all out) to build anaerobic capacity."
+                    icon={Timer}
+                    intensity="High"
+                  />
+                ) : (
+                   <div className="p-4 bg-emerald-500/10 border border-emerald-500/30 rounded-lg flex items-center">
+                    <Timer size={24} className="text-emerald-400 mr-4" />
+                    <div>
+                      <h4 className="font-bold text-emerald-300">Excellent Engine</h4>
+                      <p className="text-sm text-emerald-200/70">You maintained speed and power output consistently.</p>
+                    </div>
+                  </div>
+                )}
+                 {analysis.aggressiveness < 40 && (
+                   <CoachTip 
+                    title="Low Volume"
+                    problem="Work rate is low relative to the duration."
+                    solution="Focus on throwing 'clusters' of 3-4 punches instead of single shots."
+                    icon={Flame}
+                    intensity="Medium"
+                  />
+                 )}
+              </div>
+            </Card>
+
+            <Card className="p-6">
+              <h3 className="text-xl font-bold text-white mb-6 flex items-center">
+                <Zap className="mr-2 text-yellow-400" size={20} />
+                Power Mechanics
+              </h3>
+               <div className="space-y-4">
+                 {parseFloat(analysis.maxLinearAccel) < 300 ? (
+                   <CoachTip 
+                    title="Lack of 'Pop'"
+                    problem="Peak acceleration on impact is low."
+                    solution="Turn your hips more on the cross and hook. Power comes from the floor up."
+                    icon={Dumbbell}
+                    intensity="High"
+                  />
+                 ) : (
+                   <div className="p-4 bg-yellow-500/10 border border-yellow-500/30 rounded-lg flex items-center">
+                    <Dumbbell size={24} className="text-yellow-400 mr-4" />
+                    <div>
+                      <h4 className="font-bold text-yellow-300">Heavy Hands</h4>
+                      <p className="text-sm text-yellow-200/70">Peak forces indicate significant stopping power.</p>
+                    </div>
+                  </div>
+                 )}
+               </div>
+            </Card>
+          </>
+        )}
+      </div>
+    </div>
+  );
+
+  const renderDataView = () => (
+    <Card className="overflow-hidden animate-fade-in">
+      <div className="p-4 border-b border-slate-700 bg-slate-800/50 flex justify-between items-center">
+        <h3 className="font-bold text-white">Raw Biometric Data</h3>
+        <span className="text-sm text-slate-400">{rawData?.length || 0} rows</span>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full text-left text-sm text-slate-400">
+          <thead className="bg-slate-900 text-slate-200 uppercase font-semibold">
+            <tr>
+              <th className="px-6 py-3">Time</th>
+              <th className="px-6 py-3">Lin Accel (R)</th>
+              <th className="px-6 py-3">Ang Accel (R)</th>
+              <th className="px-6 py-3">Lin Vel (R)</th>
+              <th className="px-6 py-3">Ang Vel (R)</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-700">
+            {rawData && rawData.slice(0, 50).map((row, i) => (
+              <tr key={i} className="hover:bg-slate-700/50 transition-colors">
+                <td className="px-6 py-3 text-white font-mono">{typeof row.time === 'number' ? row.time.toFixed(3) : row.time}</td>
+                <td className="px-6 py-3 text-blue-300">{row.linearAccel.toFixed(1)}</td>
+                <td className="px-6 py-3 text-red-300">{row.angularAccel.toFixed(1)}</td>
+                <td className="px-6 py-3">{row.linearVel.toFixed(2)}</td>
+                <td className="px-6 py-3">{row.angularVel.toFixed(2)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {rawData && rawData.length > 50 && (
+          <div className="p-4 text-center text-slate-500 text-sm bg-slate-800/50">
+            Showing first 50 rows of {rawData.length}
+          </div>
+        )}
+      </div>
+    </Card>
+  );
+
+  // --- Main Render ---
+
+  if (!rawData) {
+    return (
+      <div className="min-h-screen bg-slate-950 text-white flex flex-col items-center justify-center p-4">
+        <div className="text-center mb-12">
+          <div className="flex justify-center mb-6">
+            <div className="w-20 h-20 bg-blue-600 rounded-2xl flex items-center justify-center shadow-2xl shadow-blue-900/50">
+              <Brain size={40} className="text-white" />
+            </div>
+          </div>
+          <h1 className="text-5xl font-black tracking-tight mb-4 bg-gradient-to-r from-blue-400 to-emerald-400 bg-clip-text text-transparent">
+            BoxStats Pro
+          </h1>
+          <p className="text-xl text-slate-400 max-w-lg mx-auto mb-8">
+            Biometric combat analysis. Track linear & angular forces to optimize performance and monitor brain health.
+          </p>
+          
+          <div className="flex justify-center">
+            <ModeToggle mode={sessionMode} setMode={setSessionMode} />
+          </div>
+        </div>
+
+        <div className="w-full max-w-xl space-y-6">
+          <div 
+            onDragOver={onDragOver}
+            onDragLeave={onDragLeave}
+            onDrop={onDrop}
+            className={`border-2 border-dashed rounded-2xl p-12 text-center transition-all duration-300 cursor-pointer bg-slate-900/50 ${
+              isDragging ? "border-blue-500 bg-blue-500/10 scale-105" : "border-slate-700 hover:border-slate-500 hover:bg-slate-800/50"
+            }`}
+          >
+             <input 
+              type="file" 
+              id="file-upload" 
+              className="hidden" 
+              accept=".csv"
+              onChange={handleFileUpload}
+            />
+            <label htmlFor="file-upload" className="cursor-pointer flex flex-col items-center">
+              <Upload size={48} className={`mb-4 ${isDragging ? "text-blue-400" : "text-slate-500"}`} />
+              <h3 className="text-xl font-bold text-slate-200 mb-2">Drop {sessionMode === 'defense' ? 'Head/Mouth' : 'Glove/Wrist'} Sensor Data</h3>
+              <p className="text-slate-500 text-sm mb-4">Supports Standard Biometric Headers (PLA.R, PAA.R, etc)</p>
+            </label>
+          </div>
+
+          <button 
+            onClick={loadDemoData}
+            className="w-full py-4 bg-slate-800 hover:bg-slate-700 text-white rounded-xl font-semibold transition-colors flex items-center justify-center border border-slate-700 hover:border-slate-600 group"
+          >
+            <FileSpreadsheet className="mr-2 text-emerald-400 group-hover:scale-110 transition-transform" />
+            Load {sessionMode === 'defense' ? 'Defensive' : 'Attacking'} Demo Data
+          </button>
+        </div>
+        
+        {/* Footer with Logos (Landing Page) */}
+        <footer className="mt-16 text-center text-slate-600 text-sm">
+           <div className="flex items-center justify-center space-x-6 opacity-40 hover:opacity-100 transition-opacity duration-500">
+             <div className="h-12 bg-white/90 p-2 rounded flex items-center justify-center hover:bg-white transition-colors">
+               <img 
+                src="https://upload.wikimedia.org/wikipedia/commons/thumb/3/36/Universidade_de_Aveiro_Logo.svg/320px-Universidade_de_Aveiro_Logo.svg.png" 
+                alt="Universidade de Aveiro" 
+                className="h-full w-auto object-contain"
+              />
+            </div>
+             <div className="h-12 bg-white/90 p-2 rounded flex items-center justify-center hover:bg-white transition-colors">
+              <img 
+                src="https://upload.wikimedia.org/wikipedia/commons/thumb/8/8c/FCT_logo.png/320px-FCT_logo.png" 
+                alt="FCT" 
+                className="h-full w-auto object-contain"
+              />
+            </div>
+           </div>
+        </footer>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-slate-950 text-slate-200 font-sans selection:bg-blue-500/30 flex flex-col">
+      {/* Header */}
+      <header className="border-b border-slate-800 bg-slate-900/50 backdrop-blur-md sticky top-0 z-50">
+        <div className="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between">
+          <div className="flex items-center space-x-3">
+            <div className="w-8 h-8 bg-blue-600 rounded-lg flex items-center justify-center">
+              <Dumbbell size={16} className="text-white" />
+            </div>
+            <h1 className="font-bold text-xl tracking-tight text-white hidden md:block">BoxStats Pro</h1>
+            
+            <div className="h-6 w-px bg-slate-700 mx-2 hidden md:block"></div>
+            
+            <ModeToggle mode={sessionMode} setMode={setSessionMode} />
+            
+            <span className="px-2 py-0.5 rounded text-xs bg-slate-800 border border-slate-700 text-slate-400 max-w-[150px] truncate ml-2 hidden sm:block">
+              {fileName}
+            </span>
+          </div>
+          
+          <nav className="flex space-x-1">
+            {[
+              { id: 'dashboard', label: 'Stats', icon: BarChart2 },
+              { id: 'health', label: 'Health', icon: HeartPulse },
+              { id: 'coach', label: 'Coach', icon: UserCog },
+              { id: 'data', label: 'Data', icon: FileSpreadsheet }
+            ].map(item => (
+              <button
+                key={item.id}
+                onClick={() => setActiveTab(item.id)}
+                className={`px-3 py-2 rounded-lg text-sm font-medium flex items-center transition-all ${
+                  activeTab === item.id 
+                    ? "bg-blue-600 text-white shadow-lg shadow-blue-900/20" 
+                    : "text-slate-400 hover:text-white hover:bg-slate-800"
+                }`}
+              >
+                <item.icon size={16} className="mr-0 md:mr-2" />
+                <span className="hidden md:inline">{item.label}</span>
+              </button>
+            ))}
+          </nav>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="max-w-7xl mx-auto px-4 py-8 flex-grow w-full">
+        {activeTab === 'dashboard' && renderDashboard()}
+        {activeTab === 'health' && renderHealth()}
+        {activeTab === 'coach' && renderCoach()}
+        {activeTab === 'data' && renderDataView()}
+      </main>
+
+      {/* Footer with Logos (Main App) */}
+      <footer className="border-t border-slate-800 py-8 bg-slate-900/50">
+        <div className="max-w-7xl mx-auto px-4 flex flex-col md:flex-row justify-between items-center opacity-50 hover:opacity-100 transition-opacity duration-500">
+          <div className="text-sm text-slate-500 mb-4 md:mb-0">
+            <p className="font-medium">Research Project Biometrics</p>
+            <p>Developed for high-performance combat sports analysis.</p>
+          </div>
+          <div className="flex items-center space-x-6">
+            <div className="h-10 bg-white/90 p-2 rounded flex items-center justify-center hover:bg-white transition-colors">
+               <img 
+                src="https://upload.wikimedia.org/wikipedia/commons/thumb/3/36/Universidade_de_Aveiro_Logo.svg/320px-Universidade_de_Aveiro_Logo.svg.png" 
+                alt="Universidade de Aveiro" 
+                className="h-full w-auto object-contain"
+              />
+            </div>
+             <div className="h-10 bg-white/90 p-2 rounded flex items-center justify-center hover:bg-white transition-colors">
+              <img 
+                src="https://upload.wikimedia.org/wikipedia/commons/thumb/8/8c/FCT_logo.png/320px-FCT_logo.png" 
+                alt="FCT" 
+                className="h-full w-auto object-contain"
+              />
+            </div>
+          </div>
+        </div>
+      </footer>
+    </div>
+  );
+}
